@@ -1,51 +1,137 @@
 (function () {
   "use strict";
 
-  const FORM_ENDPOINT = "https://script.google.com/macros/s/AKfycbxX0dqbYwEMjxNFf0gDGpAxu4U7Z-ZJ4lecOwaFLbG0-62EQnhCr_uJqeKdpqiUQZcxfA/exec";
+  const FORM_ENDPOINT = "https://script.google.com/macros/s/AKfycbyMdvjsql-b18Q6reYpFnWQT1JnZsbliUB0uOLiJ1qbcUARGzRy_2UmHAtjd-cxjI13tg/exec";
   const META_PIXEL_ID = "1704782534399253";
   const BRAND_NAME = "Xalet";
   const BRAND_TAGLINE = "Tu chalet al día";
   const COOKIE_KEY = "xalet_cookie_consent";
-  const COOKIE_MAX_AGE = 60 * 60 * 24 * 365; // 12 months
-  const PRIVACY_VERSION = "21 de noviembre de 2026";
-  const PRECIO_SI_INCLUYE = "Sí, si incluye…";
-  const ERR_REQUIRED = "Te falta este dato para poder avisarte.";
-  const ERR_CONSENT = "Necesitamos tu permiso para poder avisarte.";
+  const COOKIE_MAX_AGE = 60 * 60 * 24 * 365;
+  const PRIVACY_URL = "https://thebigw4lrus.github.io/xalet/privacidad";
+  const PRIVACY_VERSION = "17 de diciembre de 2026";
+  const ERR_FORM = "Revisa que hayas indicado tu nombre, un teléfono o email, tu municipio, la pregunta sobre el precio y la casilla de privacidad.";
+  const ERR_FIELD = "Revisa este campo.";
+  const ERR_NETWORK = "No hemos podido enviar tu solicitud. Revisa la conexión e inténtalo otra vez.";
 
   const brandLockup = BRAND_NAME + " · " + BRAND_TAGLINE;
+  let marketingAllowed = false;
 
-  function isPlaceholder(value, placeholder) {
-    return !value || value === placeholder;
-  }
-
-  /* —— Brand lockup (header / title) —— */
-  document.querySelectorAll(".brand-tagline").forEach(function (el) {
-    el.textContent = BRAND_TAGLINE;
-  });
-  if (!document.title || document.title.indexOf(BRAND_NAME) === 0) {
-    const page = document.body.getAttribute("data-page");
-    if (page === "privacidad") {
-      document.title = "Política de privacidad · " + brandLockup;
-    } else if (page === "cookies") {
-      document.title = "Política de cookies · " + brandLockup;
-    } else if (page === "aviso-legal") {
-      document.title = "Aviso legal · " + brandLockup;
-    } else {
-      document.title = brandLockup;
+  function isMetaUrl(url) {
+    try {
+      const host = new URL(String(url), window.location.href).hostname.toLowerCase();
+      return (
+        host === "facebook.com" ||
+        host.endsWith(".facebook.com") ||
+        host === "facebook.net" ||
+        host.endsWith(".facebook.net") ||
+        host === "fbcdn.net" ||
+        host.endsWith(".fbcdn.net") ||
+        host === "meta.com" ||
+        host.endsWith(".meta.com")
+      );
+    } catch (err) {
+      return /facebook|fbcdn/i.test(String(url));
     }
   }
 
-  /* —— Cookie consent + Meta Pixel —— */
+  function installMetaBlock() {
+    if (window.__xaletMetaBlock) return;
+    window.__xaletMetaBlock = true;
+    try {
+      installMetaBlockInner();
+    } catch (err) {
+      /* The form still works if a browser refuses a prototype patch. */
+    }
+  }
+
+  function installMetaBlockInner() {
+
+    const origFetch = window.fetch;
+    if (typeof origFetch === "function") {
+      window.fetch = function (input) {
+        const url = typeof input === "string" ? input : input && input.url;
+        if (!marketingAllowed && isMetaUrl(url)) {
+          return Promise.reject(new TypeError("blocked"));
+        }
+        return origFetch.apply(window, arguments);
+      };
+    }
+
+    const origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url) {
+      this.__xaletUrl = url;
+      return origOpen.apply(this, arguments);
+    };
+    const origSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function () {
+      if (!marketingAllowed && isMetaUrl(this.__xaletUrl)) return;
+      return origSend.apply(this, arguments);
+    };
+
+    if (typeof navigator.sendBeacon === "function") {
+      const origBeacon = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = function (url, data) {
+        if (!marketingAllowed && isMetaUrl(url)) return false;
+        return origBeacon(url, data);
+      };
+    }
+
+    const origSetAttribute = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      if (!marketingAllowed && String(name).toLowerCase() === "src" && isMetaUrl(value)) {
+        if (this instanceof HTMLScriptElement || this instanceof HTMLImageElement || this instanceof HTMLIFrameElement) {
+          return;
+        }
+      }
+      return origSetAttribute.apply(this, arguments);
+    };
+
+    ["HTMLScriptElement", "HTMLImageElement", "HTMLIFrameElement"].forEach(function (ctorName) {
+      const proto = window[ctorName] && window[ctorName].prototype;
+      if (!proto) return;
+      const desc = Object.getOwnPropertyDescriptor(proto, "src");
+      if (!desc || typeof desc.set !== "function") return;
+      Object.defineProperty(proto, "src", {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get,
+        set: function (value) {
+          if (!marketingAllowed && isMetaUrl(value)) return;
+          return desc.set.call(this, value);
+        },
+      });
+    });
+  }
+
+  installMetaBlock();
+
+  document.querySelectorAll(".brand-tagline").forEach(function (el) {
+    el.textContent = BRAND_TAGLINE;
+  });
+
+  const page = document.body.getAttribute("data-page");
+  if (page === "privacidad") {
+    document.title = "Política de privacidad · " + brandLockup;
+  } else if (page === "cookies") {
+    document.title = "Política de cookies · " + brandLockup;
+  } else if (page === "aviso-legal") {
+    document.title = "Aviso legal · " + brandLockup;
+  }
+
   const banner = document.getElementById("cookie-banner");
 
   function pixelConfigured() {
-    return !isPlaceholder(META_PIXEL_ID, "REPLACE_WITH_PIXEL_ID");
+    return META_PIXEL_ID.length > 0;
   }
 
   function loadPixel() {
-    if (!pixelConfigured() || window.fbq) return;
+    if (!marketingAllowed || !pixelConfigured()) return;
+    if (window.fbq && window.fbq.__xaletReady) {
+      window.fbq("track", "PageView");
+      return;
+    }
     !(function (f, b, e, v, n, t, s) {
-      if (f.fbq) return;
+      if (f.fbq && f.fbq.__xaletReady) return;
       n = f.fbq = function () {
         n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
       };
@@ -54,19 +140,30 @@
       n.loaded = !0;
       n.version = "2.0";
       n.queue = [];
+      n.__xaletReady = true;
       t = b.createElement(e);
       t.async = !0;
       t.src = v;
       s = b.getElementsByTagName(e)[0];
       s.parentNode.insertBefore(t, s);
     })(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
-    // No Advanced Matching: init with the pixel ID only, no email/phone or user data.
     window.fbq("init", META_PIXEL_ID);
     window.fbq("track", "PageView");
   }
 
+  function stopPixel() {
+    marketingAllowed = false;
+    document.querySelectorAll('script[src*="facebook"]').forEach(function (node) {
+      node.remove();
+    });
+    window.fbq = function () {};
+    window.fbq.queue = [];
+    window.fbq.__xaletReady = false;
+  }
+
   function trackLead() {
-    if (window.fbq) window.fbq("track", "Lead");
+    if (!marketingAllowed || consentValue() !== "accepted" || !window.fbq || !window.fbq.__xaletReady) return;
+    window.fbq("track", "Lead");
   }
 
   function readCookie(name) {
@@ -83,16 +180,13 @@
 
   function writeCookie(name, value, maxAge) {
     document.cookie =
-      name +
-      "=" +
-      encodeURIComponent(value) +
-      "; Max-Age=" +
-      maxAge +
-      "; Path=/; SameSite=Lax";
+      name + "=" + encodeURIComponent(value) + "; Max-Age=" + maxAge + "; Path=/; SameSite=Lax";
   }
 
   function expireCookie(name) {
-    document.cookie = name + "=; Max-Age=0; Path=/; SameSite=Lax";
+    ["/", "/xalet", "/xalet/"].forEach(function (path) {
+      document.cookie = name + "=; Max-Age=0; Path=" + path + "; SameSite=Lax";
+    });
   }
 
   function consentValue() {
@@ -106,40 +200,58 @@
   }
 
   function clearMarketingCookies() {
-    expireCookie("_fbp");
-    expireCookie("_fbc");
+    ["_fbp", "_fbc", "fr"].forEach(expireCookie);
   }
 
   function updateCookieConfigUI(value) {
-    const status = document.getElementById("cookie-choice-status");
-    if (!status) return;
-    if (value === "accepted") {
+    let text = "";
+    if (value === "accepted") text = "Tu elección actual: cookies de marketing aceptadas.";
+    else if (value === "rejected") text = "Tu elección actual: cookies de marketing rechazadas.";
+    document.querySelectorAll("[data-cookie-status]").forEach(function (status) {
+      if (!text) {
+        status.hidden = true;
+        status.textContent = "";
+        return;
+      }
       status.hidden = false;
-      status.textContent = "Tu elección actual: cookies de marketing aceptadas.";
-    } else if (value === "rejected") {
-      status.hidden = false;
-      status.textContent = "Tu elección actual: cookies de marketing rechazadas.";
-    } else {
-      status.hidden = true;
-      status.textContent = "";
-    }
+      status.textContent = text;
+    });
   }
+
+  function setBannerVisible(visible) {
+    if (!banner) return;
+    banner.hidden = !visible;
+    document.body.classList.toggle("has-cookie-banner", visible);
+    if (!visible) {
+      document.body.style.paddingBottom = "";
+      return;
+    }
+    document.body.style.paddingBottom = banner.offsetHeight + "px";
+  }
+
+  window.addEventListener("resize", function () {
+    if (!banner || banner.hidden) return;
+    const next = banner.offsetHeight + "px";
+    if (document.body.style.paddingBottom !== next) document.body.style.paddingBottom = next;
+  });
 
   function setConsent(value) {
     try {
       localStorage.setItem(COOKIE_KEY, value);
     } catch (err) {
-      /* private mode, ignore */
+      /* private mode */
     }
     try {
       writeCookie(COOKIE_KEY, value, COOKIE_MAX_AGE);
     } catch (err) {
       /* ignore */
     }
-    if (banner) banner.hidden = true;
+    setBannerVisible(false);
     if (value === "accepted") {
+      marketingAllowed = true;
       loadPixel();
     } else {
+      stopPixel();
       clearMarketingCookies();
     }
     updateCookieConfigUI(value);
@@ -147,12 +259,15 @@
 
   const stored = consentValue();
   if (stored === "accepted") {
+    marketingAllowed = true;
     loadPixel();
-    if (banner) banner.hidden = true;
+    setBannerVisible(false);
   } else if (stored === "rejected") {
-    if (banner) banner.hidden = true;
-  } else if (banner) {
-    banner.hidden = false;
+    stopPixel();
+    clearMarketingCookies();
+    setBannerVisible(false);
+  } else {
+    setBannerVisible(true);
   }
   updateCookieConfigUI(stored);
 
@@ -162,7 +277,16 @@
     });
   });
 
-  /* —— Header shadow on scroll —— */
+  document.querySelectorAll("[data-cookie-settings]").forEach(function (link) {
+    link.addEventListener("click", function (ev) {
+      if (!banner) return;
+      ev.preventDefault();
+      updateCookieConfigUI(consentValue());
+      setBannerVisible(true);
+      banner.focus();
+    });
+  });
+
   const header = document.querySelector(".site-header");
   if (header) {
     const onScroll = function () {
@@ -172,19 +296,22 @@
     window.addEventListener("scroll", onScroll, { passive: true });
   }
 
-  /* —— Form —— */
-  const form = document.getElementById("lista-espera");
+  const form = document.getElementById("estudio");
   if (!form) return;
 
   const confirmation = document.getElementById("confirmacion");
-  const incluyeWrap = document.getElementById("precio-incluye-wrap");
-  const incluyeInput = document.getElementById("precio_si_incluye");
+  const formError = document.getElementById("form-error");
+  const marcaWrap = document.getElementById("marca-caldera-wrap");
+  const marcaInput = document.getElementById("marca_caldera");
+  const calderaBox = form.querySelector('input[name="equipamiento_chalet"][value="Caldera de gas"]');
   const consentBox = form.elements.consentimiento;
   const consentTimeInput = form.elements.consentimiento_fecha_hora;
   const privacyUrlInput = form.elements.privacidad_url;
+  const submitBtn = document.getElementById("submit-btn");
+  let sending = false;
 
   function formatMadrid(date) {
-    const parts = new Intl.DateTimeFormat("es-ES", {
+    const parts = new Intl.DateTimeFormat("en-GB", {
       timeZone: "Europe/Madrid",
       year: "numeric",
       month: "2-digit",
@@ -195,41 +322,23 @@
       hourCycle: "h23",
     }).formatToParts(date);
     const get = function (type) {
-      return parts.find(function (part) {
-        return part.type === type;
-      }).value;
+      const part = parts.find(function (item) {
+        return item.type === type;
+      });
+      return part ? part.value : "00";
     };
-    return (
-      get("year") +
-      "-" +
-      get("month") +
-      "-" +
-      get("day") +
-      " " +
-      get("hour") +
-      ":" +
-      get("minute") +
-      ":" +
-      get("second")
-    );
+    return get("year") + "-" + get("month") + "-" + get("day") + " " + get("hour") + ":" + get("minute") + ":" + get("second");
   }
 
   function privacyPolicyUrl() {
-    return "https://thebigw4lrus.github.io/xalet/privacidad · " + PRIVACY_VERSION;
+    return PRIVACY_URL + " · " + PRIVACY_VERSION;
   }
 
   if (privacyUrlInput) privacyUrlInput.value = privacyPolicyUrl();
 
-  if (consentBox) {
-    consentBox.addEventListener("change", function () {
-      if (!consentTimeInput) return;
-      consentTimeInput.value = consentBox.checked ? formatMadrid(new Date()) : "";
-    });
-  }
-
   function fillUtms() {
     const params = new URLSearchParams(window.location.search);
-    ["utm_source", "utm_medium", "utm_campaign", "utm_content"].forEach(function (key) {
+    ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].forEach(function (key) {
       const input = form.elements[key];
       if (input) input.value = params.get(key) || "";
     });
@@ -237,35 +346,6 @@
     if (pagina) pagina.value = window.location.href;
   }
   fillUtms();
-
-  function selectedValue(name) {
-    const el = form.elements[name];
-    if (!el) return "";
-    if (el.length && el[0] && el[0].type === "radio") {
-      for (let i = 0; i < el.length; i += 1) {
-        if (el[i].checked) return el[i].value;
-      }
-      return "";
-    }
-    if (el.type === "checkbox") return el.checked ? el.value : "";
-    return (el.value || "").trim();
-  }
-
-  function toggleIncluye() {
-    const show = selectedValue("precio_59") === PRECIO_SI_INCLUYE;
-    if (!incluyeWrap || !incluyeInput) return;
-    incluyeWrap.hidden = !show;
-    incluyeInput.required = false;
-    if (!show) {
-      incluyeInput.value = "";
-      clearError(incluyeInput.closest("[data-field]"));
-    }
-  }
-
-  form.querySelectorAll('input[name="precio_59"]').forEach(function (radio) {
-    radio.addEventListener("change", toggleIncluye);
-  });
-  toggleIncluye();
 
   function fieldRoot(name) {
     return form.querySelector('[data-field="' + name + '"]');
@@ -279,25 +359,24 @@
       err.hidden = true;
       err.textContent = "";
     }
-    const control = root.querySelector("input, textarea");
-    if (control) {
+    root.querySelectorAll("[aria-invalid]").forEach(function (control) {
       control.removeAttribute("aria-invalid");
       control.removeAttribute("aria-describedby");
-    }
+    });
   }
 
-  function showError(name, message) {
+  function showError(name) {
     const root = fieldRoot(name);
     if (!root) return null;
     root.classList.add("is-invalid");
     const err = root.querySelector(":scope > .error");
     if (err) {
       if (!err.id) err.id = "error-" + name;
-      err.textContent = message;
+      err.textContent = ERR_FIELD;
       err.hidden = false;
     }
     const control =
-      root.querySelector("input[type='text'], input[type='checkbox']") ||
+      root.querySelector("input[type='text'], input[type='checkbox'], select") ||
       root.querySelector("input");
     if (control && err) {
       control.setAttribute("aria-invalid", "true");
@@ -306,7 +385,38 @@
     return control;
   }
 
-  const requiredFields = ["nombre", "contacto", "municipio"];
+  function selectedRadio(name) {
+    const inputs = form.querySelectorAll('input[type="radio"][name="' + name + '"]');
+    for (let i = 0; i < inputs.length; i += 1) {
+      if (inputs[i].checked) return inputs[i].value;
+    }
+    return "";
+  }
+
+  function checkedJoin(name) {
+    const inputs = form.querySelectorAll('input[type="checkbox"][name="' + name + '"]');
+    const values = [];
+    inputs.forEach(function (input) {
+      if (input.checked) values.push(input.value);
+    });
+    return values.join(", ");
+  }
+
+  function textValue(name) {
+    const el = form.querySelector('[name="' + name + '"]');
+    if (!el || el.type === "radio" || el.type === "checkbox") return "";
+    return (el.value || "").trim();
+  }
+
+  function toggleMarca() {
+    const show = !!(calderaBox && calderaBox.checked);
+    if (!marcaWrap || !marcaInput) return;
+    marcaWrap.hidden = !show;
+    if (!show) marcaInput.value = "";
+  }
+
+  if (calderaBox) calderaBox.addEventListener("change", toggleMarca);
+  toggleMarca();
 
   form.addEventListener("input", function (ev) {
     const root = ev.target.closest("[data-field]");
@@ -315,58 +425,66 @@
   form.addEventListener("change", function (ev) {
     const root = ev.target.closest("[data-field]");
     if (root) clearError(root);
-    if (ev.target.name === "precio_59") toggleIncluye();
+    if (ev.target === calderaBox) toggleMarca();
   });
 
   function validate() {
     let firstInvalid = null;
-    requiredFields.forEach(function (name) {
-      clearError(fieldRoot(name));
-      if (!selectedValue(name)) {
-        const control = showError(name, ERR_REQUIRED);
-        if (!firstInvalid) firstInvalid = control;
-      }
+    const checks = [
+      ["nombre", textValue("nombre")],
+      ["contacto", textValue("contacto")],
+      ["municipio", textValue("municipio")],
+      ["horquilla_precio", selectedRadio("horquilla_precio")],
+      ["consentimiento", consentBox && consentBox.checked ? "sí" : ""],
+    ];
+    checks.forEach(function (pair) {
+      clearError(fieldRoot(pair[0]));
     });
-
-    clearError(fieldRoot("consentimiento"));
-    if (!consentBox || !consentBox.checked) {
-      const control = showError("consentimiento", ERR_CONSENT);
+    checks.forEach(function (pair) {
+      if (pair[1]) return;
+      const control = showError(pair[0]);
       if (!firstInvalid) firstInvalid = control;
-    }
-
-    if (firstInvalid) {
-      firstInvalid.focus();
+    });
+    const invalid = checks.some(function (pair) {
+      return !pair[1];
+    });
+    if (invalid) {
+      if (formError) {
+        formError.hidden = false;
+        formError.textContent = ERR_FORM;
+      }
+      if (firstInvalid) firstInvalid.focus();
       return false;
+    }
+    if (formError) {
+      formError.hidden = true;
+      formError.textContent = "";
     }
     return true;
   }
 
   function payloadFromForm() {
-    if (consentBox && consentBox.checked && consentTimeInput && !consentTimeInput.value) {
-      consentTimeInput.value = formatMadrid(new Date());
-    }
-    if (privacyUrlInput && !privacyUrlInput.value) {
-      privacyUrlInput.value = privacyPolicyUrl();
-    }
+    const consentGiven = !!(consentBox && consentBox.checked);
+    const consentAt = consentGiven ? formatMadrid(new Date()) : "";
+    if (consentTimeInput) consentTimeInput.value = consentAt;
+    if (privacyUrlInput) privacyUrlInput.value = privacyPolicyUrl();
+    const calderaOn = !!(calderaBox && calderaBox.checked);
     return {
-      nombre: selectedValue("nombre"),
-      contacto: selectedValue("contacto"),
-      municipio: selectedValue("municipio"),
-      piscina: selectedValue("piscina"),
-      jardin: selectedValue("jardin"),
-      mantenimiento_actual: selectedValue("mantenimiento_actual"),
-      pago_mensual_actual: selectedValue("pago_mensual_actual"),
-      preocupacion_principal: selectedValue("preocupacion_principal"),
-      precio_59: selectedValue("precio_59"),
-      precio_si_incluye: selectedValue("precio_si_incluye"),
-      consentimiento: consentBox && consentBox.checked ? "sí" : "",
-      consentimiento_fecha_hora: (consentTimeInput && consentTimeInput.value) || "",
-      privacidad_url: (privacyUrlInput && privacyUrlInput.value) || "",
-      utm_source: form.elements.utm_source.value,
-      utm_medium: form.elements.utm_medium.value,
-      utm_campaign: form.elements.utm_campaign.value,
-      utm_content: form.elements.utm_content.value,
-      pagina: form.elements.pagina.value,
+      nombre: textValue("nombre"),
+      contacto: textValue("contacto"),
+      municipio: textValue("municipio"),
+      equipamiento_chalet: checkedJoin("equipamiento_chalet"),
+      marca_caldera: calderaOn ? textValue("marca_caldera") : "",
+      horquilla_precio: selectedRadio("horquilla_precio"),
+      consentimiento: consentGiven ? "sí" : "",
+      consentimiento_fecha_hora: consentAt,
+      privacidad_url: privacyPolicyUrl(),
+      utm_source: (form.elements.utm_source && form.elements.utm_source.value) || "",
+      utm_medium: (form.elements.utm_medium && form.elements.utm_medium.value) || "",
+      utm_campaign: (form.elements.utm_campaign && form.elements.utm_campaign.value) || "",
+      utm_content: (form.elements.utm_content && form.elements.utm_content.value) || "",
+      utm_term: (form.elements.utm_term && form.elements.utm_term.value) || "",
+      pagina: (form.elements.pagina && form.elements.pagina.value) || "",
       website: (form.elements.website && form.elements.website.value) || "",
     };
   }
@@ -375,17 +493,28 @@
     if (confirmation) {
       confirmation.hidden = false;
       confirmation.focus();
-      confirmation.scrollIntoView({ behavior: "smooth", block: "start" });
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      confirmation.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
     }
     form.hidden = true;
   }
 
+  function showNetworkError() {
+    if (formError) {
+      formError.hidden = false;
+      formError.textContent = ERR_NETWORK;
+    }
+    if (submitBtn) submitBtn.disabled = false;
+    sending = false;
+  }
+
   form.addEventListener("submit", function (ev) {
     ev.preventDefault();
+    if (sending) return;
     if (!validate()) return;
 
     const payload = payloadFromForm();
-    const submitBtn = document.getElementById("submit-btn");
+    sending = true;
     if (submitBtn) submitBtn.disabled = true;
 
     const finish = function () {
@@ -393,18 +522,10 @@
       showConfirmation();
     };
 
-    if (isPlaceholder(FORM_ENDPOINT, "REPLACE_WITH_APPS_SCRIPT_URL")) {
-      console.log("[Xalet demo] payload", JSON.stringify(payload));
-      finish();
-      return;
-    }
-
     const body = new URLSearchParams();
     Object.keys(payload).forEach(function (key) {
-      if (key === "website") return;
       body.append(key, payload[key]);
     });
-    body.append("website", payload.website);
 
     fetch(FORM_ENDPOINT, {
       method: "POST",
@@ -413,9 +534,8 @@
       body: body.toString(),
     })
       .then(finish)
-      .catch(function (err) {
-        console.error("No se ha podido enviar el formulario", err);
-        if (submitBtn) submitBtn.disabled = false;
+      .catch(function () {
+        showNetworkError();
       });
   });
 })();
